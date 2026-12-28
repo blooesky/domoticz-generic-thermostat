@@ -17,7 +17,7 @@
         <param field="Mode2" label="Hot Tolerance (C)" width="80px" required="true" default="0.2"/>
         <param field="Mode3" label="Minimum ON Time (min)" width="80px" required="true" default="5"/>
         <param field="Mode4" label="Minimum OFF Time (min)" width="80px" required="true" default="5"/>
-        <param field="Mode5" label="Sensor Timeout (min)" width="80px" required="true" default="30"/>
+        <param field="Mode5" label="Sensor Timeout (min)" width="80px" required="true" default="120"/>
         <param field="Password" label="Domoticz API Port" width="220px" required="true" default=""/>
         <param field="Mode6" label="Language" width="150px">
             <options>
