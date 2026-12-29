@@ -1,5 +1,5 @@
 """
-<plugin key="GenericThermostat" name="Generic Thermostat" author="4D" version="1.0.0">
+<plugin key="GenericThermostat" name="Generic Thermostat" author="4D" version="1.0.1">
     <description>
         <h2>Generic Thermostat / Termostat generic</h2>
         <p>Temperature IDX list separated by commas / IDX senzori separați prin virgulă. Celsius only / Doar Celsius.</p>
@@ -38,6 +38,7 @@ words={
  3:('Average Temperature','Temperatură medie'),
  4:('Thermostat Status','Stare termostat'),
  5:('Valid temp sensors','Senzori de temperatură valizi'),
+ 'checking':('Start blocked - checking sensors','Pornire blocată - verific senzori'),
  'disabled':('Disabled','Dezactivat'),
  'sensor':('Sensor error','Eroare senzori'),
  'target':('Setpoint error','Eroare temperatură dorită'),
@@ -68,6 +69,8 @@ class Thermostat:
         self.verified=False
         self.sim=True
         self.shadow=False
+        self.partial_ids=None
+        self.count_pending=None
 
     def tr(self,k):
         return words[k][self.lang]
@@ -126,7 +129,6 @@ class Thermostat:
             old=words[u][1-self.lang]
             if d.Name in (old,Parameters['Name']+' - '+old):
                 d.Update(nValue=d.nValue,sValue=d.sValue,Name=d.Name[:-len(old)]+self.tr(u))
-        self.sensor_count()
         self.ids=list(self.c['ids'])
         if self.c['target']:
             self.ids.append(self.c['target'])
@@ -173,12 +175,23 @@ class Thermostat:
         d=Devices[5]
         value='N/A' if count is None else '%d/%d'%(count,len(self.c['ids']))
         now=time.monotonic()
+        # Filter short drops only in the indicator. Never cache control data.
+        total=len(self.c['ids'])
+        if (d.sValue and d.sValue!=value and
+            (count is None or (0<count<total and d.sValue=='%d/%d'%(total,total)))):
+            if self.count_pending!=value:
+                self.count_pending=value
+                self.count_since=now
+            if now-self.count_since<60:
+                return
+        self.count_pending=None
         if d.sValue!=value or now>=getattr(self,'count_refresh',0):
             d.Update(nValue=0,sValue=value)
             self.count_refresh=now+240
 
     def fail(self,detail='worker failed or timed out'):
         if 'cmd' not in self.job:
+            self.partial_ids=None
             self.sensor_count()
         self.status('api',' - '+(self.base or 'api.json/default')+' '+detail)
         self.next=time.monotonic()+5
@@ -188,8 +201,18 @@ class Thermostat:
     def process(self,rows):
         now=time.monotonic()
         c=self.c
-        temp,count=engine.average(rows,c,time.time())
+        stamp=time.time()
+        temp,count=engine.average(rows,c,stamp)
         incomplete=any(str(i) not in rows or '_error' in rows[str(i)] for i in c['ids'])
+        blocked=incomplete
+        if not incomplete and 0<count<len(c['ids']):
+            valid=tuple(i for i in c['ids'] if engine.average(rows,dict(c,ids=[i]),stamp)[1])
+            if valid!=self.partial_ids:
+                self.partial_ids=valid
+                self.partial_since=now
+            blocked=now-self.partial_since<60
+        else:
+            self.partial_ids=None
         self.sensor_count(None if incomplete else count)
         d=Devices[3]
         if temp is None:
@@ -236,6 +259,8 @@ class Thermostat:
             pass
         enabled=Devices[1].nValue==1
         want,key=engine.decide(c,enabled,on,temp,target,now-self.changed)
+        if on is False and blocked and (want or key=='minoff'):
+            want,key=False,'checking'
         if on!=want or (not want and self.pending is True):
             self.send(want)
         else:
@@ -313,6 +338,7 @@ def onHeartbeat():
     try:
         vt.tick()
     except Exception as e:
+        vt.partial_ids=None
         vt.sensor_count()
         vt.status('api',' ('+type(e).__name__+')')
         vt.next=time.monotonic()+5
