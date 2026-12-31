@@ -1,5 +1,5 @@
 """
-<plugin key="GenericThermostat" name="Generic Thermostat" author="4D" version="1.0.1">
+<plugin key="GenericThermostat" name="Generic Thermostat" author="4D" version="1.0.3">
     <description>
         <h2>Generic Thermostat / Termostat generic</h2>
         <p>Temperature IDX list separated by commas / IDX senzori separați prin virgulă. Celsius only / Doar Celsius.</p>
@@ -69,6 +69,7 @@ class Thermostat:
         self.verified=False
         self.sim=True
         self.shadow=False
+        self.api_failure_since = None
         self.partial_ids=None
         self.count_pending=None
 
@@ -225,8 +226,37 @@ class Thermostat:
                 self.refresh=now+240
         r=rows.get(str(c['relay']),{})
         if not r or '_error' in r:
-            self.fail('IDX %s: %s'%(c['relay'],r.get('_error','missing')))
+            error = r.get('_error', 'missing')
+            unavailable = all(
+                rows.get(str(i), {}).get('_error') == 'TimeoutError'
+                for i in c['ids']
+            )
+
+            if (error == 'TimeoutError'
+                    and self.verified
+                    and self.last is True
+                    and self.pending is None
+                    and Devices[1].nValue == 1
+                    and (temp is not None or unavailable)):
+
+                if self.api_failure_since is None:
+                    self.api_failure_since = now
+
+                elapsed = now - self.api_failure_since
+
+                if elapsed < 60:
+                    msg = ('Comunicare API intrerupta - reincercare'
+                           if self.lang else
+                           'API communication timeout - retrying')
+                    self.status('api', ' - ' + msg)
+                    self.next = now + 2
+                    return
+
+            self.fail('IDX %s: %s' %
+                      (c['relay'], error))
             return
+
+        self.api_failure_since = None
         if r.get('SwitchType')!='On/Off' or str(r.get('HardwareID'))==str(Parameters['HardwareID']):
             self.verified=False
             self.status('relay')
